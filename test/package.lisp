@@ -46,3 +46,34 @@
             :for track2 :across (smf::file-tracks smf2)
             :do (is = (length (smf::track-events track))
                      (length (smf::track-events track2)))))))
+
+(defun midi-with-tracks (&rest payloads)
+  (apply #'concatenate '(vector (unsigned-byte 8))
+         (vector #x4d #x54 #x68 #x64 0 0 0 6 0 1 0 (length payloads) 0 48)
+         (loop :for payload :in payloads
+               :append (list (vector #x4d #x54 #x72 #x6b 0 0 0 (length payload)) payload))))
+
+(define-test text-encoding-and-length :parent suite
+  (let ((legacy (midi-with-tracks #(0 #xff 1 3 #xff 0 #x80 0 #xff #x2f 0))))
+    (is equalp legacy (smf:write (smf:read legacy) nil)))
+  (let* ((bytes (midi-with-tracks #(0 #xff 1 6 #xc3 #xa9 0 #xe6 #x97 #xa5 0 #xff #x2f 0)))
+         (utf8 (smf:read bytes :text-external-format :utf-8))
+         (event (smf::track-event-event (aref (smf::track-events (aref (smf::file-tracks utf8) 0)) 0))))
+    (is string= (concatenate 'string "é" (string #\Nul) "日") (smf::event-text-text event))
+    (setf (smf::event-text-text event) (make-string 65 :initial-element #\é))
+    (let* ((payload (flex:string-to-octets (smf::event-text-text event) :external-format :utf-8))
+           (expected (midi-with-tracks (concatenate 'vector #(0 #xff 1 #x81 #x02) payload #(0 #xff #x2f 0)))))
+      (is equalp expected (smf:write utf8 nil :text-external-format :utf-8)))))
+
+(define-test track-event-boundaries :parent suite
+  (let* ((file (smf:read (midi-with-tracks #(0 #x93 60 64 0 61 65))))
+         (events (smf::track-events (aref (smf::file-tracks file) 0)))
+         (note (smf::track-event-event (aref events 1))))
+    (is = 3 (smf::event-note-on-channel note))
+    (is = 61 (smf::event-note-on-note note)))
+  (fail (smf:read (midi-with-tracks #(0 #x93 60 64) #(0 61 65))) binstruct::deserialize-error)
+  (fail (smf:read (midi-with-tracks #(0 #x93 60 64 0 #xff 1 0 0 61 65))) binstruct::deserialize-error)
+  (fail (smf:read (midi-with-tracks #(#x80 #x80 #x80 #x80 0 #xff #x2f 0))) binstruct::deserialize-error)
+  (let ((bytes (midi-with-tracks #(0 #x93 60 64))))
+    (decf (aref bytes 21))
+    (fail (smf:read bytes) binstruct::deserialize-error)))

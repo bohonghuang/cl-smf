@@ -1,5 +1,5 @@
 (defpackage cl-smf
-  (:use #:cl #:alexandria #:binstruct)
+  (:use #:cl #:alexandria #:binstruct #:binstruct+)
   (:shadow #:read #:write #:copy-file #:switch)
   (:nicknames #:smf)
   (:export
@@ -7,17 +7,6 @@
    #:write))
 
 (in-package #:smf)
-
-(defmacro defbinalias (name-and-options lambda-list parser)
-  (destructuring-bind (name &rest options) (ensure-list name-and-options)
-    (destructuring-bind (&key (type name typep)) (mappend #'identity options)
-      (unless typep
-        (let ((inferred-type (binstruct::lisp-type parser)))
-          (unless (eq inferred-type t)
-            (setf type inferred-type))))
-      `(defbinstruct (,name (:type ,type) (:constructor progn) (:conc-name nil))
-         ,lambda-list
-         (values nil :type ,parser)))))
 
 (defbinstruct event ())
 
@@ -310,41 +299,22 @@
 ;; VLQ ;;
 ;;;;;;;;;
 
-(declaim (inline make-%vlq))
-(defbinstruct %vlq ()
-  (bytes #.(make-array 0 :element-type '(unsigned-byte 8))
-         :type (simple-array (satisfies (unsigned-byte 8) (lambda (byte) (plusp (ldb (byte 1 7) byte)))) (*)))
-  (byte 0 :type (unsigned-byte 8)))
-
-(declaim (inline %vlq-integer))
-(defun %vlq-integer (vlq)
-  (declare (dynamic-extent vlq))
-  (loop :with value :of-type (unsigned-byte 64) := (%vlq-byte vlq)
-        :with bytes := (%vlq-bytes vlq)
-        :for i :of-type (mod 8) :from 1 :to (length bytes)
-        :do (setf (ldb (byte 7 (* i 7)) value) (ldb (byte 7 0) (aref bytes (- (length bytes) i))))
-        :finally (return value)))
-
-(defun integer-%vlq (value)
-  (loop :for v :of-type (unsigned-byte 64) := (ash value -7) :then (ash v -7)
-        :while (plusp v)
-        :collect (logior #x80 (ldb (byte 7 0) v)) :into bytes
-        :finally (return (make-%vlq :bytes (coerce (nreverse bytes) '(simple-array (unsigned-byte 8) (*)))
-                                    :byte (ldb (byte 7 0) value)))))
-
-(defbinalias (vlq (:type (unsigned-byte 64))) ()
-  (map %vlq #'%vlq-integer #'integer-%vlq))
+(defbinstruct (midi-vlq (:type (unsigned-byte 28)) (:conc-name nil) (:constructor progn)) ()
+  (%start 0 :type position)
+  (values 0 :type (map (satisfies (vlq) (lambda (n) (typep n '(unsigned-byte 28))))
+                       #'identity (lambda (n) (check-type n (unsigned-byte 28)) n)))
+  (nil 0 :type (satisfies position (lambda (end) (<= (- end %start) 4)))))
 
 ;;;;;;;;;;;;;;;;;;
 ;; SysEx events ;;
 ;;;;;;;;;;;;;;;;;;
 
 (define-event (sysex #xF0)
-  (len 0 :type vlq)
+  (len 0 :type midi-vlq)
   (data (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) (len))))
 
 (define-event (authorization-sysex #xF7)
-  (len 0 :type vlq)
+  (len 0 :type midi-vlq)
   (data (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) (len))))
 
 ;;;;;;;;;;;;;;;;;
@@ -356,38 +326,31 @@
 
 (defmacro define-meta-event ((name status) &body fields)
   `(define-event ((,name (:include meta-event)) ,status)
-     (len 0 :type vlq)
+     (len 0 :type midi-vlq)
      ,@fields))
 
 (define-meta-event (sequence-number #x00)
   (ssss 0 :type (unsigned-byte 16)))
 
-(define-meta-event (text #x01)
-  (text "" :type (simple-base-string len)))
+(defvar *text-external-format* :latin-1)
 
-(define-meta-event (copyright #x02)
-  (text "" :type (simple-base-string len)))
+(defmacro define-text-event (name status)
+  `(define-event ((,name (:include meta-event)) ,status)
+     (%bytes (flex:string-to-octets text :external-format *text-external-format*) :type null)
+     (len 0 :type (map midi-vlq #'identity (constantly (length %bytes))))
+     (text "" :type (map (simple-array (unsigned-byte 8) (len))
+                         (lambda (bytes) (flex:octets-to-string bytes :external-format *text-external-format*))
+                         (constantly %bytes)))))
 
-(define-meta-event (sequence-track-name #x03)
-  (text "" :type (simple-base-string len)))
-
-(define-meta-event (instrument-name #x04)
-  (text "" :type (simple-base-string len)))
-
-(define-meta-event (lyric #x05)
-  (text "" :type (simple-base-string len)))
-
-(define-meta-event (marker #x06)
-  (text "" :type (simple-base-string len)))
-
-(define-meta-event (cue-point #x07)
-  (text "" :type (simple-base-string len)))
-
-(define-meta-event (program-name #x08)
-  (text "" :type (simple-base-string len)))
-
-(define-meta-event (device-name #x09)
-  (text "" :type (simple-base-string len)))
+(define-text-event text #x01)
+(define-text-event copyright #x02)
+(define-text-event sequence-track-name #x03)
+(define-text-event instrument-name #x04)
+(define-text-event lyric #x05)
+(define-text-event marker #x06)
+(define-text-event cue-point #x07)
+(define-text-event program-name #x08)
+(define-text-event device-name #x09)
 
 (define-meta-event (channel-prefix #x20)
   (cc 0 :type (unsigned-byte 8)))
@@ -432,19 +395,23 @@
 
 (defbinstruct (track-event (:endian :big)) (end)
   (nil 0 :type (satisfies position (rcurry #'< end)))
-  (delta 0 :type vlq)
-  (event (make-mode-message-all-notes-off) :type event-union))
+  (delta 0 :type midi-vlq)
+  (event (make-mode-message-all-notes-off) :type event-union)
+  (nil 0 :type (satisfies position (rcurry #'<= end)))
+  (nil nil :type (map null (lambda (nil-value)
+                             (when (typep event '(or meta-event event-sysex event-authorization-sysex))
+                               (setf *running-status* 0))
+                             nil-value))))
 
 (defbinstruct (track (:endian :big)) ()
-  ($track-start 0 :type position)
   (nil #.(coerce "MTrk" 'simple-base-string) :type (satisfies (simple-base-string 4)))
-  (%len-events 0 :type (values (pointer (unsigned-byte 32) (map (unsigned-byte 32)
-                                                                (the (function ((unsigned-byte 32)) (unsigned-byte 32)) (constantly 4))
-                                                                (constantly (max (- $track-end $track-start 4 4) 0)))
-                                        $track-start)))
-  (%track-end 0 :type (map position (curry #'+ %len-events)))
-  (events (make-array 0 :element-type 'track-event) :type (simple-array (track-event %track-end) (*)))
-  ($track-end 0 :type position))
+  (%size-position 0 :type position)
+  (%size 0 :type (unsigned-byte 32))
+  (%event-start 0 :type position)
+  (nil nil :type (map null (lambda (nil-value) (setf *running-status* 0) nil-value)))
+  (events (make-array 0 :element-type 'track-event) :type (simple-array (track-event (+ %event-start %size)) (*)))
+  (%event-end 0 :type (satisfies position (curry #'= (+ %event-start %size))))
+  (nil 0 :type (binstruct::peek (map (unsigned-byte 32) #'identity (constantly (- %event-end %event-start))) %size-position)))
 
 (defbinstruct (header (:endian :big)) ()
   (nil #.(coerce "MThd" 'simple-base-string) :type (satisfies (simple-base-string 4)))
@@ -459,22 +426,24 @@
 
 (defbinio (file &aux (*running-status* 0)) stream)
 
-(defgeneric read (input)
-  (:method ((stream stream))
-    (read-file stream))
-  (:method ((vector vector))
-    (read (flex:make-in-memory-input-stream vector)))
-  (:method ((pathname pathname))
+(defgeneric read (input &key text-external-format)
+  (:documentation "Read an SMF. Text defaults to :LATIN-1 to preserve legacy octets; pass :UTF-8 for UTF-8 files.")
+  (:method ((stream stream) &key (text-external-format :latin-1))
+    (let ((*text-external-format* text-external-format)) (read-file stream)))
+  (:method ((vector vector) &key (text-external-format :latin-1))
+    (read (flex:make-in-memory-input-stream vector) :text-external-format text-external-format))
+  (:method ((pathname pathname) &key (text-external-format :latin-1))
     (with-open-file (stream pathname :direction :input :element-type '(unsigned-byte 8))
-      (read stream))))
+      (read stream :text-external-format text-external-format))))
 
-(defgeneric write (object output)
-  (:method ((object file) (stream stream))
-    (write-file stream object))
-  (:method ((object file) (null null))
+(defgeneric write (object output &key text-external-format)
+  (:documentation "Write an SMF, using :LATIN-1 for text unless TEXT-EXTERNAL-FORMAT is supplied.")
+  (:method ((object file) (stream stream) &key (text-external-format :latin-1))
+    (let ((*text-external-format* text-external-format)) (write-file stream object)))
+  (:method ((object file) (null null) &key (text-external-format :latin-1))
     (let ((stream (flex:make-in-memory-output-stream)))
-      (write object stream)
+      (write object stream :text-external-format text-external-format)
       (flex:get-output-stream-sequence stream)))
-  (:method ((object file) (pathname pathname))
+  (:method ((object file) (pathname pathname) &key (text-external-format :latin-1))
     (with-open-file (stream pathname :direction :output :element-type '(unsigned-byte 8))
-      (write object stream))))
+      (write object stream :text-external-format text-external-format))))
