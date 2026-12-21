@@ -300,11 +300,11 @@
 ;; SysEx events ;;
 ;;;;;;;;;;;;;;;;;;
 
-(define-event (sysex #xF0)
+(define-event ((sysex (:include event)) #xF0)
   (len 0 :type vlq)
   (data (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) (len))))
 
-(define-event (authorization-sysex #xF7)
+(define-event ((authorization-sysex (:include event)) #xF7)
   (len 0 :type vlq)
   (data (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) (len))))
 
@@ -378,6 +378,11 @@
 (define-meta-event (sequencer-specific #x7F)
   (data (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) (len))))
 
+(defbinstruct (meta-event-unknown (:include meta-event)) ()
+  (status 0 :type (unsigned-byte 8))
+  (len 0 :type vlq)
+  (data (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) (len))))
+
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun event-classes (&optional (class (find-class 'event)))
     (or (loop :for class :in (c2mop:class-direct-subclasses class)
@@ -385,7 +390,8 @@
         (list class))))
 
 (defbinalias (event-union (:type event)) ()
-  (or . #.(mapcar #'class-name (event-classes))))
+  (or . #.(nconc (delete 'meta-event-unknown (mapcar #'class-name (event-classes)))
+                 '(meta-event-unknown))))
 
 ;;;;;;;;;;;;;;;;
 ;; Containers ;;
