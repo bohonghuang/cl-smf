@@ -1,6 +1,6 @@
 (defpackage cl-smf
   (:use #:cl #:alexandria #:binstruct)
-  (:import-from #:binstruct+ #:defbinalias #:vlq)
+  (:import-from #:binstruct+ #:defbinalias #:vlq #:simple-string/byte-sized)
   (:shadow #:read #:write #:copy-file #:switch)
   (:nicknames #:smf)
   (:export
@@ -324,31 +324,31 @@
   (ssss 0 :type (unsigned-byte 16)))
 
 (define-meta-event (text #x01)
-  (text "" :type (simple-base-string len)))
+  (text "" :type (simple-string/byte-sized len)))
 
 (define-meta-event (copyright #x02)
-  (text "" :type (simple-base-string len)))
+  (text "" :type (simple-string/byte-sized len)))
 
 (define-meta-event (sequence-track-name #x03)
-  (text "" :type (simple-base-string len)))
+  (text "" :type (simple-string/byte-sized len)))
 
 (define-meta-event (instrument-name #x04)
-  (text "" :type (simple-base-string len)))
+  (text "" :type (simple-string/byte-sized len)))
 
 (define-meta-event (lyric #x05)
-  (text "" :type (simple-base-string len)))
+  (text "" :type (simple-string/byte-sized len)))
 
 (define-meta-event (marker #x06)
-  (text "" :type (simple-base-string len)))
+  (text "" :type (simple-string/byte-sized len)))
 
 (define-meta-event (cue-point #x07)
-  (text "" :type (simple-base-string len)))
+  (text "" :type (simple-string/byte-sized len)))
 
 (define-meta-event (program-name #x08)
-  (text "" :type (simple-base-string len)))
+  (text "" :type (simple-string/byte-sized len)))
 
 (define-meta-event (device-name #x09)
-  (text "" :type (simple-base-string len)))
+  (text "" :type (simple-string/byte-sized len)))
 
 (define-meta-event (channel-prefix #x20)
   (cc 0 :type (unsigned-byte 8)))
