@@ -11,10 +11,15 @@
 
 (defbinstruct event ())
 
-(defmacro define-event ((name status) &body fields)
-  (destructuring-bind (name &rest options) (ensure-list name)
-    (let ((name (alexandria:symbolicate '#:event- name)))
-      `(defbinstruct (,name (:endian :big) . ,options) ()
+(defmacro define-event ((name-and-options status) &rest fields)
+  (destructuring-bind (name &rest options &aux (*package* (symbol-package name))) (ensure-list name-and-options)
+    (destructuring-bind (&rest args &key (include 'event) &allow-other-keys) (mappend #'identity options)
+      (delete-from-plistf args :include)
+      `(defbinstruct (,(symbolicate '#:event- name)
+                       (:endian :big) (:include ,include)
+                      ,@(loop :for (key value) :on args :by #'cddr
+                              :collect (list key value)))
+           ()
          (nil ,status :type (satisfies (unsigned-byte 8) (curry #'eql ,status)))
          . ,fields))))
 
@@ -300,11 +305,11 @@
 ;; SysEx events ;;
 ;;;;;;;;;;;;;;;;;;
 
-(define-event ((sysex (:include event)) #xF0)
+(define-event (sysex #xF0)
   (len 0 :type vlq)
   (data (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) (len))))
 
-(define-event ((authorization-sysex (:include event)) #xF7)
+(define-event (authorization-sysex #xF7)
   (len 0 :type vlq)
   (data (make-array 0 :element-type '(unsigned-byte 8)) :type (simple-array (unsigned-byte 8) (len))))
 
